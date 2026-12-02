@@ -17,12 +17,13 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from config import ALLOWED_CONTENT_TYPES, ALLOWED_EXTENSIONS, MAX_UPLOAD_BYTES
+from ml_client import MLServiceError, check_ml_health, predict_image
 from model_service import (
     ANIMAL_CLASSES,
     ANIMAL_PROFILES,
     detect_lighting_condition,
     get_profile,
-    predict_animal,
 )
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -100,14 +101,27 @@ node_state = {
     "pending_capture": False,
 }
 
+top_predictions_cache: dict[int, list[dict]] = {}
 
-def _row_to_dict(row: sqlite3.Row) -> dict:
+
+def _row_to_dict(row: sqlite3.Row, top_predictions: list[dict] | None = None) -> dict:
     item = dict(row)
-    item["is_unknown"] = bool(item["is_unknown"])
+    raw_conf = float(item["confidence"])
+    conf_ratio = round(raw_conf / 100.0, 4) if raw_conf > 1.0 else round(raw_conf, 4)
+    is_unknown = bool(item["is_unknown"])
     effective_species = item["reviewed_label"] or item["predicted_class"]
+
+    item["confidence"] = conf_ratio
+    item["is_unknown"] = is_unknown
+    item["label"] = effective_species
     item["effective_species"] = effective_species
     item["image_url"] = f"/uploads/{item['image_filename']}"
     item["profile"] = get_profile(effective_species)
+    item["top_predictions"] = (
+        top_predictions
+        if top_predictions is not None
+        else top_predictions_cache.get(item["id"], [])
+    )
     return item
 
 
@@ -120,7 +134,12 @@ async def serve_frontend():
 
 @app.get("/api/health")
 async def health_check():
-    return {"status": "connected", "service": "Local FastAPI", "classes": ANIMAL_CLASSES}
+    ml_ready = await check_ml_health()
+    return {
+        "status": "connected",
+        "ml_service": "ok" if ml_ready else "unavailable",
+        "classes": ANIMAL_CLASSES,
+    }
 
 
 @app.get("/api/status")
@@ -162,13 +181,29 @@ async def trigger_motion():
 
 @app.post("/api/upload")
 async def upload_image(file: UploadFile = File(...)):
-    if not file.content_type or not file.content_type.startswith("image/"):
-        # ESP32-CAM sometimes sends application/octet-stream; allow common image extensions too
-        ext_check = os.path.splitext(file.filename or "")[1].lower()
-        if ext_check not in {".jpg", ".jpeg", ".png", ".webp", ".bmp"}:
-            raise HTTPException(status_code=400, detail="Uploaded file must be an image.")
+    ext = os.path.splitext(file.filename or "")[1].lower()
+    content_type = (file.content_type or "").lower()
 
-    ext = os.path.splitext(file.filename or "capture.jpg")[1].lower() or ".jpg"
+    if ext not in ALLOWED_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported file type. Only JPG, JPEG, and PNG images are allowed.",
+        )
+    if content_type and content_type != "application/octet-stream" and content_type not in ALLOWED_CONTENT_TYPES:
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported file type. Only JPG, JPEG, and PNG images are allowed.",
+        )
+
+    contents = await file.read()
+    if not contents:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+    if len(contents) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail="Image file is too large. Maximum allowed size is 10 MB.",
+        )
+
     safe_stem = "".join(
         c for c in os.path.splitext(file.filename or "capture")[0] if c.isalnum() or c in ("-", "_")
     )[:40] or "capture"
@@ -176,20 +211,29 @@ async def upload_image(file: UploadFile = File(...)):
     filename = f"{ts_slug}_{safe_stem}{ext}"
     file_path = os.path.join(UPLOADS_DIR, filename)
 
-    contents = await file.read()
-    if not contents:
-        raise HTTPException(status_code=400, detail="Empty file uploaded.")
-
     with open(file_path, "wb") as f:
         f.write(contents)
 
     try:
         lighting_condition = detect_lighting_condition(file_path)
-        prediction = predict_animal(file_path)
     except Exception as exc:
         if os.path.exists(file_path):
             os.remove(file_path)
-        raise HTTPException(status_code=400, detail=f"Failed to process image: {exc}") from exc
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid or corrupted image file.",
+        ) from exc
+
+    try:
+        prediction = await predict_image(
+            contents,
+            file.filename or filename,
+            file.content_type,
+        )
+    except MLServiceError as exc:
+        if os.path.exists(file_path):
+            os.remove(file_path)
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
 
     iso_timestamp = datetime.now(timezone.utc).isoformat()
 
@@ -204,7 +248,7 @@ async def upload_image(file: UploadFile = File(...)):
             """,
             (
                 filename,
-                prediction["predicted_class"],
+                prediction["label"],
                 prediction["confidence"],
                 int(prediction["is_unknown"]),
                 lighting_condition,
@@ -217,10 +261,11 @@ async def upload_image(file: UploadFile = File(...)):
     finally:
         conn.close()
 
+    top_predictions_cache[new_id] = prediction["top_predictions"]
     node_state["pending_capture"] = False
     node_state["status_message"] = "Frame received and classified. Standing by for motion."
 
-    return _row_to_dict(row)
+    return _row_to_dict(row, top_predictions=prediction["top_predictions"])
 
 
 @app.get("/api/detections")
@@ -256,6 +301,29 @@ async def list_detections(
         "species_list": ANIMAL_CLASSES,
         "profiles": ANIMAL_PROFILES,
     }
+
+
+@app.delete("/api/detections")
+async def reset_detections():
+    conn = get_db_connection()
+    try:
+        cursor = conn.execute("DELETE FROM detections")
+        deleted_count = cursor.rowcount
+        conn.commit()
+    finally:
+        conn.close()
+
+    for name in os.listdir(UPLOADS_DIR):
+        file_path = os.path.join(UPLOADS_DIR, name)
+        if os.path.isfile(file_path):
+            os.remove(file_path)
+
+    top_predictions_cache.clear()
+    node_state["pending_capture"] = False
+    if node_state["armed"]:
+        node_state["status_message"] = "Camera node standing by for PIR motion"
+
+    return {"status": "ok", "deleted_count": deleted_count}
 
 
 @app.patch("/api/detections/{detection_id}/review")
