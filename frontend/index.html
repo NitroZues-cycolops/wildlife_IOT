@@ -1,0 +1,1044 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Wildlife Camera Trap: Live Detection &amp; Species Viewer</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
+            mono: ['"JetBrains Mono"', 'monospace'],
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    :root {
+      --bg-alabaster: #F7F7F5;
+      --surface-white: #FFFFFF;
+      --accent-forest: #1B4332;
+      --accent-forest-hover: #143326;
+      --text-primary: #1A1D1A;
+      --text-secondary: #4B5563;
+      --border-hairline: #E5E7EB;
+    }
+
+    body {
+      background-color: var(--bg-alabaster);
+      color: var(--text-primary);
+      font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+    }
+
+    .surface-card {
+      background-color: var(--surface-white);
+      border: 1px solid var(--border-hairline);
+      border-radius: 6px;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+    }
+
+    .btn-primary {
+      background-color: var(--accent-forest);
+      color: #FFFFFF;
+      border-radius: 6px;
+      transition: background-color 0.15s ease;
+    }
+    .btn-primary:hover {
+      background-color: var(--accent-forest-hover);
+    }
+
+    .btn-secondary {
+      background-color: #FFFFFF;
+      color: var(--text-primary);
+      border: 1px solid var(--border-hairline);
+      border-radius: 6px;
+      transition: background-color 0.15s ease;
+    }
+    .btn-secondary:hover {
+      background-color: #F3F4F6;
+    }
+
+    .input-custom {
+      background-color: #FFFFFF;
+      border: 1px solid var(--border-hairline);
+      border-radius: 6px;
+      color: var(--text-primary);
+    }
+    .input-custom:focus {
+      outline: none;
+      border-color: var(--accent-forest);
+    }
+
+    .zoom-container {
+      overflow: auto;
+      cursor: zoom-in;
+      border-radius: 6px;
+    }
+    .zoom-container.zoomed {
+      cursor: zoom-out;
+    }
+    .zoom-container img {
+      transition: transform 0.2s ease-out;
+      transform-origin: top left;
+    }
+
+    .drawer-panel {
+      transition: transform 0.22s ease-out;
+    }
+    .drawer-closed {
+      transform: translateX(100%);
+    }
+    .drawer-open {
+      transform: translateX(0);
+    }
+  </style>
+</head>
+<body class="min-h-screen antialiased">
+  <!-- Clean Top Header (72px height) -->
+  <header class="bg-white border-b border-[#E5E7EB]">
+    <div class="max-w-[1120px] mx-auto px-8 h-[72px] flex items-center justify-between gap-4">
+      <div class="min-w-0">
+        <h1 class="text-lg font-bold text-[#1A1D1A] truncate">
+          Wildlife Camera Trap: Live Detection &amp; Species Viewer
+        </h1>
+        <p id="headerStatusText" class="text-xs text-[#4B5563] mt-0.5 font-mono">
+          Local FastAPI connected. Node armed.
+        </p>
+      </div>
+
+      <div class="flex items-center gap-3 shrink-0">
+        <button
+          id="armToggleBtn"
+          type="button"
+          onclick="toggleArmState()"
+          class="btn-secondary px-3.5 py-2 text-xs font-semibold"
+        >
+          Pause Trap
+        </button>
+        <button
+          type="button"
+          onclick="openSetupDrawer()"
+          class="btn-secondary px-3.5 py-2 text-xs font-semibold"
+        >
+          ESP32-CAM Node Setup Guide
+        </button>
+        <button
+          type="button"
+          onclick="openUploadModal()"
+          class="btn-primary px-4 py-2 text-xs font-semibold"
+        >
+          Test Upload
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Single-Column Editorial Container (max-width: 1120px, 32px outer padding) -->
+  <main class="max-w-[1120px] mx-auto p-8">
+    <!-- Live Hardware Activity Strip -->
+    <section class="surface-card px-6 py-4 mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+      <div class="flex items-center gap-3">
+        <span id="activityDot" class="w-2.5 h-2.5 rounded-full bg-[#1B4332] shrink-0"></span>
+        <p id="activityMessage" class="text-sm font-medium text-[#1A1D1A]">
+          Camera node standing by for PIR motion
+        </p>
+      </div>
+      <p id="activityTimestamp" class="text-xs font-mono text-[#4B5563] shrink-0">
+        Last motion: None recorded
+      </p>
+    </section>
+
+    <!-- Compact Typographic Metrics Row -->
+    <section class="surface-card mb-8 grid grid-cols-2 md:grid-cols-4 divide-y md:divide-y-0 md:divide-x divide-[#E5E7EB]">
+      <div class="p-6">
+        <p class="text-xs font-semibold uppercase tracking-wider text-[#4B5563]">Total Captures</p>
+        <p id="kpiTotal" class="mt-2 text-3xl font-bold font-mono text-[#1A1D1A]">0</p>
+      </div>
+      <div class="p-6">
+        <p class="text-xs font-semibold uppercase tracking-wider text-[#4B5563]">Identified Species</p>
+        <p id="kpiIdentified" class="mt-2 text-3xl font-bold font-mono text-[#1B4332]">0</p>
+      </div>
+      <div class="p-6">
+        <p class="text-xs font-semibold uppercase tracking-wider text-[#4B5563]">Needs Review</p>
+        <p id="kpiUnknown" class="mt-2 text-3xl font-bold font-mono text-[#1A1D1A]">0</p>
+      </div>
+      <div class="p-6">
+        <p class="text-xs font-semibold uppercase tracking-wider text-[#4B5563]">Night Captures</p>
+        <p id="kpiNight" class="mt-2 text-3xl font-bold font-mono text-[#1A1D1A]">0</p>
+      </div>
+    </section>
+
+    <!-- Filter Bar -->
+    <section class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+      <div class="flex items-center gap-6 border-b border-[#E5E7EB] sm:border-b-0">
+        <button
+          type="button"
+          data-filter="all"
+          onclick="setFilter('all')"
+          class="filter-tab pb-2 sm:pb-1 text-sm font-semibold text-[#1B4332] border-b-2 border-[#1B4332]"
+        >
+          All Captures
+        </button>
+        <button
+          type="button"
+          data-filter="known"
+          onclick="setFilter('known')"
+          class="filter-tab pb-2 sm:pb-1 text-sm font-medium text-[#4B5563] border-b-2 border-transparent hover:text-[#1A1D1A]"
+        >
+          Identified
+        </button>
+        <button
+          type="button"
+          data-filter="unknown"
+          onclick="setFilter('unknown')"
+          class="filter-tab pb-2 sm:pb-1 text-sm font-medium text-[#4B5563] border-b-2 border-transparent hover:text-[#1A1D1A]"
+        >
+          Unknown / Review
+        </button>
+      </div>
+
+      <div class="w-full sm:w-64">
+        <input
+          id="searchInput"
+          type="text"
+          placeholder="Search species or scientific name"
+          oninput="handleSearch(this.value)"
+          class="input-custom w-full px-3.5 py-2 text-sm placeholder-[#4B5563]"
+        />
+      </div>
+    </section>
+
+    <!-- 2-Column Spacious Gallery (24px gap) -->
+    <section id="galleryGrid" class="grid grid-cols-1 md:grid-cols-2 gap-6">
+      <!-- Cards rendered immediately by JS -->
+    </section>
+
+    <div id="emptyState" class="hidden surface-card p-12 text-center">
+      <p class="text-base font-semibold text-[#1A1D1A]">No camera trap captures recorded yet</p>
+      <p class="mt-2 text-sm text-[#4B5563] max-w-md mx-auto">
+        The local server is listening for ESP32-CAM uploads over Wi-Fi. Use Test Upload in the header to run a local classification test.
+      </p>
+    </div>
+  </main>
+
+  <!-- Backdrop for Drawers -->
+  <div
+    id="drawerBackdrop"
+    onclick="closeAllDrawers()"
+    class="hidden fixed inset-0 z-40 bg-[#1A1D1A]/30"
+  ></div>
+
+  <!-- Slide-Over Species & Image Inspector Drawer (480px wide, opaque #FFFFFF) -->
+  <aside
+    id="inspectorDrawer"
+    class="drawer-panel drawer-closed fixed top-0 right-0 z-50 h-full w-full sm:w-[480px] bg-white border-l border-[#E5E7EB] flex flex-col"
+  >
+    <div class="px-6 py-4 border-b border-[#E5E7EB] flex items-center justify-between shrink-0">
+      <h2 class="text-base font-bold text-[#1A1D1A]">Capture Inspector</h2>
+      <button
+        type="button"
+        onclick="closeInspectorDrawer()"
+        aria-label="Close inspector"
+        class="btn-secondary p-1.5"
+      >
+        <svg class="w-4 h-4 text-[#1A1D1A]" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+        </svg>
+      </button>
+    </div>
+
+    <div class="flex-1 overflow-y-auto divide-y divide-[#E5E7EB]">
+      <!-- Image Viewer -->
+      <div class="p-6 space-y-3">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-semibold uppercase tracking-wider text-[#4B5563]">Captured Frame</span>
+          <button
+            id="zoomToggleBtn"
+            type="button"
+            onclick="toggleZoom()"
+            class="btn-secondary px-2.5 py-1 text-xs font-medium flex items-center gap-1.5"
+          >
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <circle cx="11" cy="11" r="7" />
+              <path stroke-linecap="round" d="M20 20l-3.5-3.5" />
+            </svg>
+            <span id="zoomLabel">Zoom 1x</span>
+          </button>
+        </div>
+        <div id="zoomContainer" class="zoom-container bg-[#1A1D1A] h-64 w-full" onclick="toggleZoom()">
+          <img id="inspectorImage" src="" alt="Camera trap capture" class="w-full h-full object-contain" />
+        </div>
+      </div>
+
+      <!-- Classification Breakdown -->
+      <div class="p-6 space-y-4">
+        <div class="flex items-start justify-between gap-4">
+          <div>
+            <p class="text-xs font-semibold uppercase tracking-wider text-[#4B5563]">Detected Species</p>
+            <h3 id="inspectorSpecies" class="mt-1 text-xl font-bold text-[#1A1D1A]"></h3>
+          </div>
+          <span id="inspectorLightingBadge" class="px-2.5 py-1 rounded-[6px] text-xs font-medium bg-[#F7F7F5] border border-[#E5E7EB] text-[#1A1D1A]"></span>
+        </div>
+
+        <div>
+          <div class="flex items-center justify-between text-xs mb-1.5">
+            <span class="text-[#4B5563] font-medium">Model Confidence</span>
+            <span id="inspectorConfidenceText" class="font-mono font-semibold text-[#1A1D1A]"></span>
+          </div>
+          <div class="w-full h-2 bg-[#F3F4F6] rounded-[6px] overflow-hidden">
+            <div id="inspectorConfidenceBar" class="h-full bg-[#1B4332] transition-all duration-300"></div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-4 pt-1 text-xs">
+          <div>
+            <span class="text-[#4B5563] block">Capture Time</span>
+            <span id="inspectorTimestamp" class="mt-0.5 font-mono font-medium text-[#1A1D1A] block"></span>
+          </div>
+          <div>
+            <span class="text-[#4B5563] block">Lighting Condition</span>
+            <span id="inspectorLightingText" class="mt-0.5 font-medium text-[#1A1D1A] block"></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Species Profile Details -->
+      <div id="speciesDetailsCard" class="p-6 space-y-4 hidden">
+        <div class="flex items-start justify-between gap-4">
+          <div>
+            <p class="text-xs font-semibold uppercase tracking-wider text-[#4B5563]">Species Profile</p>
+            <p id="profileScientific" class="mt-1 text-sm italic text-[#1A1D1A] font-medium"></p>
+          </div>
+          <span id="profileStatus" class="px-2.5 py-1 rounded-[6px] text-xs font-semibold bg-[#F7F7F5] border border-[#E5E7EB] text-[#1B4332]"></span>
+        </div>
+
+        <div class="grid grid-cols-2 gap-4 text-xs bg-[#F7F7F5] p-4 rounded-[6px] border border-[#E5E7EB]">
+          <div>
+            <span class="text-[#4B5563] block">Diet</span>
+            <span id="profileDiet" class="mt-0.5 font-semibold text-[#1A1D1A] block"></span>
+          </div>
+          <div>
+            <span class="text-[#4B5563] block">Activity Pattern</span>
+            <span id="profileActivity" class="mt-0.5 font-semibold text-[#1A1D1A] block"></span>
+          </div>
+          <div class="col-span-2">
+            <span class="text-[#4B5563] block">Habitat</span>
+            <span id="profileHabitat" class="mt-0.5 font-semibold text-[#1A1D1A] block"></span>
+          </div>
+        </div>
+
+        <p id="profileDescription" class="text-sm leading-relaxed text-[#4B5563]"></p>
+      </div>
+
+      <!-- Manual Species Verification Form -->
+      <div class="p-6 space-y-3 bg-[#F7F7F5]">
+        <div id="unknownWarning" class="hidden p-3 rounded-[6px] bg-white border border-[#E5E7EB] text-xs text-[#1A1D1A]">
+          Confidence fell below the 70.0% threshold. Assign the verified species below to update the record.
+        </div>
+        <div>
+          <label for="reviewSelect" class="block text-xs font-semibold text-[#1A1D1A] mb-2">
+            Manual Species Verification
+          </label>
+          <div class="flex gap-2">
+            <select id="reviewSelect" class="input-custom flex-1 px-3 py-2 text-xs">
+              <option value="">Select species...</option>
+            </select>
+            <button type="button" onclick="saveReview()" class="btn-primary px-4 py-2 text-xs font-semibold shrink-0">
+              Save Verified Species
+            </button>
+          </div>
+        </div>
+        <p id="reviewFeedback" class="text-xs font-medium hidden"></p>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ESP32-CAM Node Setup Guide Drawer (560px wide, opaque #FFFFFF) -->
+  <aside
+    id="setupDrawer"
+    class="drawer-panel drawer-closed fixed top-0 right-0 z-50 h-full w-full sm:w-[560px] bg-white border-l border-[#E5E7EB] flex flex-col"
+  >
+    <div class="px-6 py-4 border-b border-[#E5E7EB] flex items-center justify-between shrink-0">
+      <h2 class="text-base font-bold text-[#1A1D1A]">ESP32-CAM Node Setup Guide</h2>
+      <button
+        type="button"
+        onclick="closeSetupDrawer()"
+        aria-label="Close setup guide"
+        class="btn-secondary p-1.5"
+      >
+        <svg class="w-4 h-4 text-[#1A1D1A]" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+        </svg>
+      </button>
+    </div>
+
+    <div class="flex-1 overflow-y-auto p-6 space-y-6 text-sm text-[#1A1D1A]">
+      <!-- Hardware Overview & 4-Step Local Loop -->
+      <section class="space-y-3">
+        <h3 class="text-xs font-semibold uppercase tracking-wider text-[#4B5563]">Edge Node Architecture</h3>
+        <p class="text-sm text-[#4B5563] leading-relaxed">
+          This edge node runs on an <span class="font-semibold text-[#1A1D1A]">ESP32-CAM (AI-Thinker module with OV2640 camera)</span> wired to an <span class="font-semibold text-[#1A1D1A]">HC-SR501 PIR Motion Sensor</span>.
+        </p>
+        <ol class="space-y-2 text-sm text-[#4B5563] list-decimal list-inside">
+          <li>HC-SR501 PIR sensor detects heat signature and triggers GPIO 13 on the ESP32-CAM.</li>
+          <li>ESP32-CAM sends <code class="font-mono text-xs text-[#1A1D1A] bg-[#F7F7F5] px-1.5 py-0.5 rounded-[6px] border border-[#E5E7EB]">POST /api/motion</code> to the local FastAPI server.</li>
+          <li>Backend verifies the trap is armed and responds with <code class="font-mono text-xs text-[#1A1D1A] bg-[#F7F7F5] px-1.5 py-0.5 rounded-[6px] border border-[#E5E7EB]">{"capture": true}</code>.</li>
+          <li>ESP32-CAM captures a JPEG frame and uploads it to <code class="font-mono text-xs text-[#1A1D1A] bg-[#F7F7F5] px-1.5 py-0.5 rounded-[6px] border border-[#E5E7EB]">POST /api/upload</code>, updating this dashboard live.</li>
+        </ol>
+      </section>
+
+      <!-- Hardware Pinout Summary -->
+      <section class="space-y-3">
+        <h3 class="text-xs font-semibold uppercase tracking-wider text-[#4B5563]">Hardware Pinout (ESP32-CAM + HC-SR501)</h3>
+        <div class="bg-[#F7F7F5] border border-[#E5E7EB] rounded-[6px] divide-y divide-[#E5E7EB] text-xs font-mono">
+          <div class="px-4 py-2.5 flex justify-between">
+            <span class="text-[#4B5563]">HC-SR501 OUT</span>
+            <span class="text-[#1A1D1A] font-semibold">ESP32-CAM GPIO 13</span>
+          </div>
+          <div class="px-4 py-2.5 flex justify-between">
+            <span class="text-[#4B5563]">HC-SR501 VCC</span>
+            <span class="text-[#1A1D1A] font-semibold">ESP32-CAM 5V</span>
+          </div>
+          <div class="px-4 py-2.5 flex justify-between">
+            <span class="text-[#4B5563]">HC-SR501 GND</span>
+            <span class="text-[#1A1D1A] font-semibold">ESP32-CAM GND</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Firmware Switcher -->
+      <section class="space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-4 border-b border-[#E5E7EB]">
+            <button
+              type="button"
+              id="tabMicropython"
+              onclick="setFirmwareTab('micropython')"
+              class="pb-2 text-xs font-semibold text-[#1B4332] border-b-2 border-[#1B4332]"
+            >
+              ESP32 MicroPython (main.py)
+            </button>
+            <button
+              type="button"
+              id="tabCpp"
+              onclick="setFirmwareTab('cpp')"
+              class="pb-2 text-xs font-medium text-[#4B5563] border-b-2 border-transparent hover:text-[#1A1D1A]"
+            >
+              ESP32 Native C++ (esp32_cam_trap.ino)
+            </button>
+          </div>
+
+          <button
+            id="copyFirmwareBtn"
+            type="button"
+            onclick="copyFirmwareCode()"
+            class="btn-secondary px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5 shrink-0"
+          >
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <rect x="9" y="9" width="13" height="13" rx="2" />
+              <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" />
+            </svg>
+            <span id="copyFirmwareLabel">Copy Code</span>
+          </button>
+        </div>
+
+        <!-- Tab 1: ESP32 MicroPython (main.py) -->
+        <pre id="codeMicropython" class="p-4 bg-[#1A1D1A] text-[#F7F7F5] rounded-[6px] text-xs font-mono overflow-x-auto leading-relaxed"><code>import network
+import urequests
+import camera
+import machine
+import time
+
+WIFI_SSID = "YOUR_LOCAL_WIFI"
+WIFI_PASS = "YOUR_WIFI_PASSWORD"
+SERVER_URL = "http://192.168.1.100:8000"  # Laptop IP running FastAPI
+
+pir = machine.Pin(13, machine.Pin.IN)
+
+wlan = network.WLAN(network.STA_IF)
+wlan.active(True)
+wlan.connect(WIFI_SSID, WIFI_PASS)
+while not wlan.isconnected():
+    time.sleep(0.5)
+
+camera.init(0, format=camera.JPEG, framesize=camera.FRAME_SVGA)
+
+def upload_frame(buf):
+    boundary = "----ESP32CamBoundary"
+    head = (
+        "--" + boundary + "\r\n"
+        "Content-Disposition: form-data; name=\"file\"; filename=\"esp32.jpg\"\r\n"
+        "Content-Type: image/jpeg\r\n\r\n"
+    ).encode()
+    tail = ("\r\n--" + boundary + "--\r\n").encode()
+    body = head + buf + tail
+    headers = {"Content-Type": "multipart/form-data; boundary=" + boundary}
+    res = urequests.post(SERVER_URL + "/api/upload", data=body, headers=headers)
+    res.close()
+
+while True:
+    if pir.value() == 1:
+        try:
+            res = urequests.post(SERVER_URL + "/api/motion")
+            data = res.json()
+            res.close()
+            if data.get("capture"):
+                buf = camera.capture()
+                if buf:
+                    upload_frame(buf)
+        except Exception as exc:
+            print("Handshake error:", exc)
+        time.sleep(5)
+    time.sleep(0.1)</code></pre>
+
+        <!-- Tab 2: ESP32 Native C++ (esp32_cam_trap.ino) -->
+        <pre id="codeCpp" class="hidden p-4 bg-[#1A1D1A] text-[#F7F7F5] rounded-[6px] text-xs font-mono overflow-x-auto leading-relaxed"><code>#include &lt;WiFi.h&gt;
+#include &lt;HTTPClient.h&gt;
+#include "esp_camera.h"
+
+// AI-Thinker ESP32-CAM OV2640 pinout
+#define PWDN_GPIO_NUM     32
+#define RESET_GPIO_NUM    -1
+#define XCLK_GPIO_NUM      0
+#define SIOD_GPIO_NUM     26
+#define SIOC_GPIO_NUM     27
+#define Y9_GPIO_NUM       35
+#define Y8_GPIO_NUM       34
+#define Y7_GPIO_NUM       39
+#define Y6_GPIO_NUM       36
+#define Y5_GPIO_NUM       21
+#define Y4_GPIO_NUM       19
+#define Y3_GPIO_NUM       18
+#define Y2_GPIO_NUM        5
+#define VSYNC_GPIO_NUM    25
+#define HREF_GPIO_NUM     23
+#define PCLK_GPIO_NUM     22
+
+const char* WIFI_SSID = "YOUR_LOCAL_WIFI";
+const char* WIFI_PASS = "YOUR_WIFI_PASSWORD";
+const char* SERVER_IP = "192.168.1.100"; // Laptop IP running FastAPI
+const int PIR_PIN = 13;
+
+void initCamera() {
+  camera_config_t config;
+  config.ledc_channel = LEDC_CHANNEL_0;
+  config.ledc_timer = LEDC_TIMER_0;
+  config.pin_d0 = Y2_GPIO_NUM;
+  config.pin_d1 = Y3_GPIO_NUM;
+  config.pin_d2 = Y4_GPIO_NUM;
+  config.pin_d3 = Y5_GPIO_NUM;
+  config.pin_d4 = Y6_GPIO_NUM;
+  config.pin_d5 = Y7_GPIO_NUM;
+  config.pin_d6 = Y8_GPIO_NUM;
+  config.pin_d7 = Y9_GPIO_NUM;
+  config.pin_xclk = XCLK_GPIO_NUM;
+  config.pin_pclk = PCLK_GPIO_NUM;
+  config.pin_vsync = VSYNC_GPIO_NUM;
+  config.pin_href = HREF_GPIO_NUM;
+  config.pin_sccb_sda = SIOD_GPIO_NUM;
+  config.pin_sccb_scl = SIOC_GPIO_NUM;
+  config.pin_pwdn = PWDN_GPIO_NUM;
+  config.pin_reset = RESET_GPIO_NUM;
+  config.xclk_freq_hz = 20000000;
+  config.pixel_format = PIXFORMAT_JPEG;
+  config.frame_size = FRAMESIZE_SVGA;
+  config.jpeg_quality = 12;
+  config.fb_count = 1;
+  esp_camera_init(&amp;config);
+}
+
+void uploadFrame(uint8_t* buf, size_t len) {
+  HTTPClient http;
+  String uploadUrl = String("http://") + SERVER_IP + ":8000/api/upload";
+  String boundary = "----ESP32CamBoundary";
+  http.begin(uploadUrl);
+  http.addHeader("Content-Type", "multipart/form-data; boundary=" + boundary);
+
+  String head = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"esp32.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n";
+  String tail = "\r\n--" + boundary + "--\r\n";
+  size_t totalLen = head.length() + len + tail.length();
+
+  uint8_t* payload = (uint8_t*)malloc(totalLen);
+  memcpy(payload, head.c_str(), head.length());
+  memcpy(payload + head.length(), buf, len);
+  memcpy(payload + head.length() + len, tail.c_str(), tail.length());
+
+  http.POST(payload, totalLen);
+  free(payload);
+  http.end();
+}
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(PIR_PIN, INPUT);
+  initCamera();
+
+  WiFi.begin(WIFI_SSID, WIFI_PASS);
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+  }
+
+  // Run motion handshake on wake, then enter deep sleep on GPIO 13 HIGH
+  if (digitalRead(PIR_PIN) == HIGH) {
+    HTTPClient http;
+    String motionUrl = String("http://") + SERVER_IP + ":8000/api/motion";
+    http.begin(motionUrl);
+    int code = http.POST("");
+    String body = http.getString();
+    http.end();
+
+    if (code == 200 &amp;&amp; body.indexOf("\"capture\":true") &gt; 0) {
+      camera_fb_t* fb = esp_camera_fb_get();
+      if (fb) {
+        uploadFrame(fb-&gt;buf, fb-&gt;len);
+        esp_camera_fb_return(fb);
+      }
+    }
+    delay(5000);
+  }
+
+  esp_sleep_enable_ext0_wakeup(GPIO_NUM_13, 1);
+  esp_deep_sleep_start();
+}
+
+void loop() {}</code></pre>
+      </section>
+    </div>
+  </aside>
+
+  <!-- Test Upload Modal (Opaque #FFFFFF) -->
+  <div id="uploadModal" class="hidden fixed inset-0 z-50 bg-[#1A1D1A]/40 flex items-center justify-center p-4">
+    <div class="surface-card max-w-md w-full p-6 space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-bold text-[#1A1D1A]">Test Local Image Upload</h3>
+        <button type="button" onclick="closeUploadModal()" class="btn-secondary p-1.5" aria-label="Close modal">
+          <svg class="w-4 h-4 text-[#1A1D1A]" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+      <p class="text-xs text-[#4B5563] leading-relaxed">
+        Select a wildlife photo from your computer to test the FastAPI classification pipeline, lighting detector, and SQLite storage.
+      </p>
+      <form id="uploadForm" onsubmit="handleUpload(event)" class="space-y-4">
+        <input
+          id="fileInput"
+          type="file"
+          accept="image/*"
+          required
+          class="block w-full text-xs text-[#4B5563] file:mr-3 file:py-2 file:px-3 file:rounded-[6px] file:border file:border-[#E5E7EB] file:text-xs file:font-semibold file:bg-[#F7F7F5] file:text-[#1A1D1A] hover:file:bg-[#F3F4F6]"
+        />
+        <div class="flex items-center justify-end gap-2">
+          <button type="button" onclick="closeUploadModal()" class="btn-secondary px-4 py-2 text-xs font-semibold">
+            Cancel
+          </button>
+          <button id="uploadSubmitBtn" type="submit" class="btn-primary px-4 py-2 text-xs font-semibold">
+            Upload &amp; Classify
+          </button>
+        </div>
+      </form>
+      <p id="uploadError" class="text-xs text-red-700 hidden"></p>
+    </div>
+  </div>
+
+  <script>
+    const API_BASE = window.location.protocol === 'file:' ? 'http://127.0.0.1:8000' : '';
+    let allDetections = [];
+    let speciesList = [];
+    let currentFilter = 'all';
+    let currentSearch = '';
+    let selectedId = null;
+    let isArmed = true;
+    let zoomLevel = 1;
+
+    function formatTimestamp(isoStr) {
+      if (!isoStr) return 'None recorded';
+      const d = new Date(isoStr);
+      if (isNaN(d.getTime())) return isoStr;
+      return d.toLocaleString(undefined, {
+        year: 'numeric',
+        month: 'short',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+    }
+
+    async function fetchStatus() {
+      try {
+        const res = await fetch(`${API_BASE}/api/status`);
+        if (!res.ok) throw new Error('Status error');
+        const data = await res.json();
+        isArmed = Boolean(data.armed);
+
+        document.getElementById('activityMessage').textContent = data.status_message;
+        document.getElementById('activityTimestamp').textContent = data.last_motion_at
+          ? `Last motion: ${formatTimestamp(data.last_motion_at)}`
+          : 'Last motion: None recorded';
+
+        document.getElementById('activityDot').className = isArmed
+          ? 'w-2.5 h-2.5 rounded-full bg-[#1B4332] shrink-0'
+          : 'w-2.5 h-2.5 rounded-full bg-[#4B5563] shrink-0';
+
+        document.getElementById('armToggleBtn').textContent = isArmed ? 'Pause Trap' : 'Arm Trap';
+        document.getElementById('headerStatusText').textContent = isArmed
+          ? 'Local FastAPI connected. Node armed.'
+          : 'Local FastAPI connected. Node paused.';
+      } catch (err) {
+        document.getElementById('headerStatusText').textContent = 'Local FastAPI disconnected.';
+      }
+    }
+
+    async function toggleArmState() {
+      try {
+        const res = await fetch(`${API_BASE}/api/arm`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ armed: !isArmed }),
+        });
+        if (res.ok) {
+          await fetchStatus();
+        }
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    async function fetchDetections() {
+      try {
+        const params = new URLSearchParams({ filter: currentFilter });
+        if (currentSearch.trim()) params.set('search', currentSearch.trim());
+
+        const res = await fetch(`${API_BASE}/api/detections?${params.toString()}`);
+        if (!res.ok) throw new Error('API error');
+        const data = await res.json();
+
+        allDetections = data.detections || [];
+        speciesList = data.species_list || [];
+        populateSpeciesDropdown();
+        renderKPIs();
+        renderGallery();
+
+        if (selectedId !== null) {
+          const updated = allDetections.find((d) => d.id === selectedId);
+          if (updated) renderInspector(updated);
+        }
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    function populateSpeciesDropdown() {
+      const select = document.getElementById('reviewSelect');
+      if (select.options.length > 1) return;
+      speciesList.forEach((sp) => {
+        const opt = document.createElement('option');
+        opt.value = sp;
+        opt.textContent = sp;
+        select.appendChild(opt);
+      });
+    }
+
+    function renderKPIs() {
+      const total = allDetections.length;
+      const unknown = allDetections.filter((d) => d.is_unknown && !d.reviewed_label).length;
+      const identified = total - unknown;
+      const night = allDetections.filter((d) => d.lighting_condition.toLowerCase().includes('night')).length;
+
+      document.getElementById('kpiTotal').textContent = total;
+      document.getElementById('kpiIdentified').textContent = identified;
+      document.getElementById('kpiUnknown').textContent = unknown;
+      document.getElementById('kpiNight').textContent = night;
+    }
+
+    function renderGallery() {
+      const grid = document.getElementById('galleryGrid');
+      const empty = document.getElementById('emptyState');
+
+      if (allDetections.length === 0) {
+        grid.innerHTML = '';
+        empty.classList.remove('hidden');
+        return;
+      }
+
+      empty.classList.add('hidden');
+      grid.innerHTML = allDetections
+        .map((item) => {
+          const isNight = item.lighting_condition.toLowerCase().includes('night');
+          const lightLabel = isNight ? 'Night IR' : 'Daylight';
+
+          return `
+            <button
+              type="button"
+              onclick="openInspector(${item.id})"
+              class="surface-card text-left overflow-hidden hover:bg-[#F3F4F6]/40 transition-colors"
+            >
+              <div class="aspect-[16/10] w-full bg-[#1A1D1A] overflow-hidden">
+                <img src="${API_BASE}${item.image_url}" alt="${item.effective_species}" class="w-full h-full object-cover" />
+              </div>
+              <div class="p-5 space-y-2">
+                <div class="flex items-center justify-between gap-4">
+                  <span class="text-base font-bold text-[#1A1D1A] truncate">${item.effective_species}</span>
+                  <span class="text-sm font-mono font-semibold text-[#1B4332] shrink-0">${item.confidence.toFixed(1)}%</span>
+                </div>
+                <div class="flex items-center justify-between gap-4 text-xs text-[#4B5563]">
+                  <span>${lightLabel}</span>
+                  <span class="font-mono">${formatTimestamp(item.timestamp)}</span>
+                </div>
+              </div>
+            </button>
+          `;
+        })
+        .join('');
+    }
+
+    function openInspector(id) {
+      selectedId = id;
+      const item = allDetections.find((d) => d.id === id);
+      if (!item) return;
+
+      renderInspector(item);
+      document.getElementById('setupDrawer').classList.remove('drawer-open');
+      document.getElementById('setupDrawer').classList.add('drawer-closed');
+      document.getElementById('inspectorDrawer').classList.remove('drawer-closed');
+      document.getElementById('inspectorDrawer').classList.add('drawer-open');
+      document.getElementById('drawerBackdrop').classList.remove('hidden');
+    }
+
+    function closeInspectorDrawer() {
+      document.getElementById('inspectorDrawer').classList.remove('drawer-open');
+      document.getElementById('inspectorDrawer').classList.add('drawer-closed');
+      document.getElementById('drawerBackdrop').classList.add('hidden');
+    }
+
+    function openSetupDrawer() {
+      document.getElementById('inspectorDrawer').classList.remove('drawer-open');
+      document.getElementById('inspectorDrawer').classList.add('drawer-closed');
+      document.getElementById('setupDrawer').classList.remove('drawer-closed');
+      document.getElementById('setupDrawer').classList.add('drawer-open');
+      document.getElementById('drawerBackdrop').classList.remove('hidden');
+    }
+
+    function closeSetupDrawer() {
+      document.getElementById('setupDrawer').classList.remove('drawer-open');
+      document.getElementById('setupDrawer').classList.add('drawer-closed');
+      document.getElementById('drawerBackdrop').classList.add('hidden');
+    }
+
+    function closeAllDrawers() {
+      closeInspectorDrawer();
+      closeSetupDrawer();
+    }
+
+    function renderInspector(item) {
+      zoomLevel = 1;
+      applyZoom();
+
+      document.getElementById('inspectorImage').src = `${API_BASE}${item.image_url}`;
+      document.getElementById('inspectorSpecies').textContent = item.effective_species;
+
+      const isFlagged = item.is_unknown && !item.reviewed_label;
+      const isNight = item.lighting_condition.toLowerCase().includes('night');
+
+      document.getElementById('inspectorLightingBadge').textContent = isNight ? 'Night IR' : 'Daylight';
+      document.getElementById('inspectorConfidenceText').textContent = `${item.confidence.toFixed(1)}%`;
+
+      const bar = document.getElementById('inspectorConfidenceBar');
+      bar.style.width = `${Math.min(100, Math.max(0, item.confidence))}%`;
+
+      document.getElementById('inspectorTimestamp').textContent = formatTimestamp(item.timestamp);
+      document.getElementById('inspectorLightingText').textContent = item.lighting_condition;
+
+      const profileCard = document.getElementById('speciesDetailsCard');
+      if (item.profile) {
+        profileCard.classList.remove('hidden');
+        document.getElementById('profileScientific').textContent = item.profile.scientific_name;
+        document.getElementById('profileStatus').textContent = item.profile.conservation_status;
+        document.getElementById('profileDiet').textContent = item.profile.diet;
+        document.getElementById('profileActivity').textContent = item.profile.activity_pattern;
+        document.getElementById('profileHabitat').textContent = item.profile.habitat;
+        document.getElementById('profileDescription').textContent = item.profile.description;
+      } else {
+        profileCard.classList.add('hidden');
+      }
+
+      const warning = document.getElementById('unknownWarning');
+      if (isFlagged) {
+        warning.classList.remove('hidden');
+      } else {
+        warning.classList.add('hidden');
+      }
+
+      document.getElementById('reviewSelect').value = item.reviewed_label || '';
+      document.getElementById('reviewFeedback').classList.add('hidden');
+    }
+
+    function toggleZoom() {
+      zoomLevel = zoomLevel === 1 ? 2 : 1;
+      applyZoom();
+    }
+
+    function applyZoom() {
+      const img = document.getElementById('inspectorImage');
+      const container = document.getElementById('zoomContainer');
+      const label = document.getElementById('zoomLabel');
+      img.style.transform = `scale(${zoomLevel})`;
+      label.textContent = `Zoom ${zoomLevel}x`;
+      if (zoomLevel > 1) {
+        container.classList.add('zoomed');
+      } else {
+        container.classList.remove('zoomed');
+      }
+    }
+
+    function setFilter(filter) {
+      currentFilter = filter;
+      document.querySelectorAll('.filter-tab').forEach((btn) => {
+        if (btn.dataset.filter === filter) {
+          btn.className = 'filter-tab pb-2 sm:pb-1 text-sm font-semibold text-[#1B4332] border-b-2 border-[#1B4332]';
+        } else {
+          btn.className = 'filter-tab pb-2 sm:pb-1 text-sm font-medium text-[#4B5563] border-b-2 border-transparent hover:text-[#1A1D1A]';
+        }
+      });
+      fetchDetections();
+    }
+
+    function handleSearch(val) {
+      currentSearch = val;
+      fetchDetections();
+    }
+
+    async function saveReview() {
+      if (selectedId === null) return;
+      const label = document.getElementById('reviewSelect').value;
+      const feedback = document.getElementById('reviewFeedback');
+      if (!label) {
+        feedback.textContent = 'Select a species before saving.';
+        feedback.className = 'text-xs font-medium text-[#1A1D1A]';
+        feedback.classList.remove('hidden');
+        return;
+      }
+
+      try {
+        const res = await fetch(`${API_BASE}/api/detections/${selectedId}/review`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reviewed_label: label }),
+        });
+        if (!res.ok) throw new Error('Failed to save review');
+        const updated = await res.json();
+        feedback.textContent = `Saved verified species: ${updated.effective_species}`;
+        feedback.className = 'text-xs font-medium text-[#1B4332]';
+        feedback.classList.remove('hidden');
+        await fetchDetections();
+      } catch (err) {
+        feedback.textContent = 'Error saving verification.';
+        feedback.className = 'text-xs font-medium text-red-700';
+        feedback.classList.remove('hidden');
+      }
+    }
+
+    function openUploadModal() {
+      document.getElementById('uploadModal').classList.remove('hidden');
+      document.getElementById('uploadError').classList.add('hidden');
+    }
+
+    function closeUploadModal() {
+      document.getElementById('uploadModal').classList.add('hidden');
+      document.getElementById('uploadForm').reset();
+    }
+
+    async function handleUpload(e) {
+      e.preventDefault();
+      const fileInput = document.getElementById('fileInput');
+      const errEl = document.getElementById('uploadError');
+      const btn = document.getElementById('uploadSubmitBtn');
+      if (!fileInput.files.length) return;
+
+      const formData = new FormData();
+      formData.append('file', fileInput.files[0]);
+
+      btn.disabled = true;
+      btn.textContent = 'Uploading...';
+      errEl.classList.add('hidden');
+
+      try {
+        const res = await fetch(`${API_BASE}/api/upload`, {
+          method: 'POST',
+          body: formData,
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.detail || 'Upload failed');
+        }
+        const created = await res.json();
+        closeUploadModal();
+        await Promise.all([fetchDetections(), fetchStatus()]);
+        openInspector(created.id);
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.classList.remove('hidden');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Upload & Classify';
+      }
+    }
+
+    let activeFirmwareTab = 'micropython';
+
+    function setFirmwareTab(tab) {
+      activeFirmwareTab = tab;
+      const tabPy = document.getElementById('tabMicropython');
+      const tabCpp = document.getElementById('tabCpp');
+      const codePy = document.getElementById('codeMicropython');
+      const codeCpp = document.getElementById('codeCpp');
+
+      if (tab === 'micropython') {
+        tabPy.className = 'pb-2 text-xs font-semibold text-[#1B4332] border-b-2 border-[#1B4332]';
+        tabCpp.className = 'pb-2 text-xs font-medium text-[#4B5563] border-b-2 border-transparent hover:text-[#1A1D1A]';
+        codePy.classList.remove('hidden');
+        codeCpp.classList.add('hidden');
+      } else {
+        tabCpp.className = 'pb-2 text-xs font-semibold text-[#1B4332] border-b-2 border-[#1B4332]';
+        tabPy.className = 'pb-2 text-xs font-medium text-[#4B5563] border-b-2 border-transparent hover:text-[#1A1D1A]';
+        codeCpp.classList.remove('hidden');
+        codePy.classList.add('hidden');
+      }
+      document.getElementById('copyFirmwareLabel').textContent = 'Copy Code';
+    }
+
+    async function copyFirmwareCode() {
+      const elId = activeFirmwareTab === 'micropython' ? 'codeMicropython' : 'codeCpp';
+      const code = document.getElementById(elId).innerText;
+      const label = document.getElementById('copyFirmwareLabel');
+      try {
+        await navigator.clipboard.writeText(code);
+        label.textContent = 'Copied';
+        setTimeout(() => {
+          label.textContent = 'Copy Code';
+        }, 2000);
+      } catch (err) {
+        label.textContent = 'Copy failed';
+      }
+    }
+
+    fetchStatus();
+    fetchDetections();
+    setInterval(() => {
+      fetchStatus();
+      fetchDetections();
+    }, 4000);
+  </script>
+</body>
+</html>
