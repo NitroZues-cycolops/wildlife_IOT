@@ -99,6 +99,8 @@ node_state = {
     "status_message": "Camera node standing by for PIR motion",
     "last_motion_at": None,
     "pending_capture": False,
+    "webcam_pending": False,
+    "motion_seq": 0,
 }
 
 top_predictions_cache: dict[int, list[dict]] = {}
@@ -149,6 +151,8 @@ async def get_node_status():
         "status_message": node_state["status_message"],
         "last_motion_at": node_state["last_motion_at"],
         "pending_capture": node_state["pending_capture"],
+        "webcam_pending": node_state["webcam_pending"],
+        "motion_seq": node_state["motion_seq"],
     }
 
 
@@ -159,12 +163,15 @@ async def set_arm_state(payload: ArmRequest):
         node_state["status_message"] = "Camera node standing by for PIR motion"
     else:
         node_state["pending_capture"] = False
+        node_state["webcam_pending"] = False
         node_state["status_message"] = "System disarmed from web console"
     return {
         "armed": node_state["armed"],
         "status_message": node_state["status_message"],
         "last_motion_at": node_state["last_motion_at"],
         "pending_capture": node_state["pending_capture"],
+        "webcam_pending": node_state["webcam_pending"],
+        "motion_seq": node_state["motion_seq"],
     }
 
 
@@ -175,8 +182,23 @@ async def trigger_motion():
 
     node_state["last_motion_at"] = datetime.now(timezone.utc).isoformat()
     node_state["pending_capture"] = True
+    node_state["motion_seq"] += 1
     node_state["status_message"] = "PIR motion detected. Prompting camera node to capture frame..."
     return {"capture": True, "resolution": "SVGA"}
+
+
+@app.post("/motion")
+async def trigger_webcam_motion():
+    """Compatibility endpoint for ESP8266 PIR nodes requesting a local webcam capture."""
+    if not node_state["armed"]:
+        return {"capture": False, "reason": "System disarmed from web console"}
+
+    node_state["last_motion_at"] = datetime.now(timezone.utc).isoformat()
+    node_state["pending_capture"] = True
+    node_state["webcam_pending"] = True
+    node_state["motion_seq"] += 1
+    node_state["status_message"] = "PIR motion detected. Capturing frame from camera node..."
+    return {"capture": True, "status": "capturing"}
 
 
 @app.post("/api/upload")
@@ -263,6 +285,7 @@ async def upload_image(file: UploadFile = File(...)):
 
     top_predictions_cache[new_id] = prediction["top_predictions"]
     node_state["pending_capture"] = False
+    node_state["webcam_pending"] = False
     node_state["status_message"] = "Frame received and classified. Standing by for motion."
 
     return _row_to_dict(row, top_predictions=prediction["top_predictions"])
@@ -320,6 +343,7 @@ async def reset_detections():
 
     top_predictions_cache.clear()
     node_state["pending_capture"] = False
+    node_state["webcam_pending"] = False
     if node_state["armed"]:
         node_state["status_message"] = "Camera node standing by for PIR motion"
 
