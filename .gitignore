@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+backend/detections.db
+backend/uploads/*
+!backend/uploads/.gitkeep
+.venv/
+venv/
